@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>EduTest - Плеер</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.1.1/crypto-js.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #f4f7f9; margin: 0; padding: 10px; }
+    .container { max-width: 600px; margin: auto; background: white; padding: 20px; border-radius: 12px; box-shadow: 0 2px 10px rgba(0,0,0,0.1); }
+    .timer { position: sticky; top: 10px; background: #fff; border: 2px solid #dc3545; color: #dc3545; padding: 10px; border-radius: 8px; text-align: center; font-weight: bold; margin-bottom: 15px; z-index: 100; }
+    .question { border: 1px solid #eee; padding: 15px; margin-bottom: 15px; border-radius: 10px; }
+    .question img { max-width: 100%; border-radius: 5px; margin: 10px 0; }
+    label { display: block; padding: 12px; border: 1px solid #e2e8f0; margin-bottom: 8px; border-radius: 8px; cursor: pointer; }
+    .btn { cursor: pointer; padding: 15px; border: none; border-radius: 8px; font-weight: bold; width: 100%; font-size: 16px; margin-top: 10px; }
+    .btn-p { background: #007bff; color: white; }
+    .btn-s { background: #28a745; color: white; }
+    #errList { display: none; background: #fff5f5; padding: 15px; border-radius: 10px; margin-top: 15px; border: 1px solid #feb2b2; }
+  </style>
+</head>
+<body>
+<div class="container">
+  <div id="regBlock">
+    <h2>Вход в тест</h2>
+    <input type="text" id="uName" placeholder="Ваше Имя Фамилия" style="width:100%; padding:12px; margin-bottom:15px; box-sizing:border-box;">
+    <input type="file" id="fInp" accept=".test" style="width:100%; margin-bottom:20px;">
+    <button class="btn btn-p" onclick="loadTest()">ОТКРЫТЬ ТЕСТ</button>
+  </div>
+
+  <div id="testBlock" style="display:none;">
+    <div class="timer" id="timer">00:00</div>
+    <div id="qArea"></div>
+    <button class="btn btn-s" onclick="finish()">ЗАВЕРШИТЬ</button>
+  </div>
+
+  <div id="resBlock" style="display:none;">
+    <div id="resInfo"></div>
+    <button class="btn btn-p" onclick="saveResult()">СОХРАНИТЬ СКРИНШОТ</button>
+    <button class="btn" style="background:#6c757d; color:white;" onclick="showMistakes()">ПОКАЗАТЬ ОШИБКИ</button>
+    <div id="errList"></div>
+  </div>
+</div>
+
+<script>
+let data = null, timer = null, sName = "", mistakes = [], start = null;
+const KEY = "EduTestSecretKey123";
+
+function loadTest() {
+  sName = document.getElementById('uName').value.trim();
+  const file = document.getElementById('fInp').files[0];
+  if(!sName || !file) return alert("Введите имя и выберите файл!");
+
+  const reader = new FileReader();
+  reader.onload = function(e) {
+    try {
+      const decrypted = CryptoJS.AES.decrypt(e.target.result.trim(), KEY).toString(CryptoJS.enc.Utf8);
+      data = JSON.parse(decrypted);
+
+      data.active = (data.questionCount < data.questions.length) 
+        ? data.questions.sort(() => Math.random() - 0.5).slice(0, data.questionCount) 
+        : data.questions;
+
+      start = new Date();
+      document.getElementById('regBlock').style.display = 'none';
+      document.getElementById('testBlock').style.display = 'block';
+      render();
+      runTimer(data.timeLimit * 60);
+    } catch(err) { alert("Ошибка: файл не читается. Проверьте, что это верный .test файл."); }
+  };
+  reader.readAsText(file);
+}
+
+function render() {
+  const area = document.getElementById('qArea');
+  area.innerHTML = '';
+  data.active.forEach((q, i) => {
+    const div = document.createElement('div');
+    div.className = 'question';
+    div.innerHTML = `<p><strong>${i+1}. ${q.text}</strong></p>`;
+    if(q.image) div.innerHTML += `<img src="${q.image}">`;
+
+    const name = `q${i}`;
+    if(q.type === 'single' || q.type === 'multiple') {
+      const t = q.type === 'single' ? 'radio' : 'checkbox';
+      q.options.forEach((opt, oi) => {
+        div.innerHTML += `<label><input type="${t}" name="${name}" value="${oi+1}"> ${opt}</label>`;
+      });
+    } else if(q.type === 'text' || q.type === 'number') {
+      div.innerHTML += `<input type="text" name="${name}" style="width:100%; padding:10px; box-sizing:border-box;">`;
+    } else if(q.type === 'match') {
+      q.pairs.forEach((p, pi) => {
+        div.innerHTML += `<div>${p.key}: <input type="text" name="${name}_${pi}" style="width:100px; margin:5px;"></div>`;
+      });
+    }
+    area.appendChild(div);
+  });
+}
+
+function runTimer(s) {
+  timer = setInterval(() => {
+    let m = Math.floor(s / 60), sc = s % 60;
+    document.getElementById('timer').textContent = `ВРЕМЯ: ${m}:${sc < 10 ? '0'+sc : sc}`;
+    if(--s < 0) { clearInterval(timer); finish(); }
+  }, 1000);
+}
+
+function finish() {
+  clearInterval(timer);
+  let score = 0; mistakes = [];
+  data.active.forEach((q, i) => {
+    let ok = false;
+    const name = `q${i}`;
+    if(q.type === 'single') {
+      const r = document.querySelector(`input[name="${name}"]:checked`);
+      if(r && parseInt(r.value) === q.answer) ok = true;
+    } else if(q.type === 'multiple') {
+      const sel = Array.from(document.querySelectorAll(`input[name="${name}"]:checked`)).map(e => parseInt(e.value));
+      if(JSON.stringify(sel.sort()) === JSON.stringify(q.answers.sort())) ok = true;
+    } else if(q.type === 'text') {
+      const v = document.querySelector(`input[name="${name}"]`).value.trim().toLowerCase();
+      if(q.answers.includes(v)) ok = true;
+    } else if(q.type === 'number') {
+      const v = parseFloat(document.querySelector(`input[name="${name}"]`).value);
+      if(!isNaN(v) && Math.abs(v - q.answer) <= (q.tolerance || 0)) ok = true;
+    } else if(q.type === 'match') {
+      ok = q.pairs.every((p, pi) => document.querySelector(`input[name="${name}_${pi}"]`).value.trim().toLowerCase() === p.value.toLowerCase());
+    }
+    if(ok) score++; else mistakes.push(q.text);
+  });
+
+  const perc = Math.round((score / data.active.length) * 100);
+  const mark = perc >= 90 ? 5 : perc >= 75 ? 4 : perc >= 50 ? 3 : 2;
+
+  document.getElementById('testBlock').style.display = 'none';
+  document.getElementById('resBlock').style.display = 'block';
+  document.getElementById('resInfo').innerHTML = `
+    <div style="border:2px solid #333; padding:15px; text-align:center;">
+      <h2>РЕЗУЛЬТАТ: ${mark}</h2>
+      <p>Студент: <b>${sName}</b></p>
+      <p>Верно: ${score} из ${data.active.length}</p>
+    </div>`;
+}
+
+function showMistakes() {
+  const el = document.getElementById('errList');
+  el.style.display = 'block';
+  el.innerHTML = mistakes.length ? "<b>Ошибки в вопросах:</b><br>" + mistakes.join("<br>") : "Ошибок нет!";
+}
+
+function saveResult() {
+  html2canvas(document.body).then(canvas => {
+    const a = document.createElement('a');
+    a.download = `Result_${sName}.png`;
+    a.href = canvas.toDataURL();
+    a.click();
+  });
+}
+</script>
+</body>
+</html>
